@@ -2,6 +2,17 @@
 
 import { useState, useEffect } from "react";
 
+/** Flow in L/min that the Building B leak adds, normally and above 80 PSI. */
+const LEAK_FLOW = 1.82;
+const SURGE_LEAK_FLOW = 23.22;
+
+// Readings are simulated. Flow is without any leak.
+const COMPLEXES = [
+  { id: "east", name: "East Campus Science", code: "CAMPUS-EAST-01", flow: 41.0, pressure: 4.21 },
+  { id: "north", name: "North Sector Plant", code: "PLANT-NORTH-02", flow: 63.4, pressure: 4.58 },
+  { id: "downtown", name: "Downtown Reservoir", code: "RESERVOIR-DT-03", flow: 118.2, pressure: 5.12 },
+];
+
 type NodeType = {
   title: string;
   status: string;
@@ -76,31 +87,35 @@ export default function Dashboard() {
   const [pump2Power, setPump2Power] = useState(82.5);
   const [pump3Power, setPump3Power] = useState(45.0);
 
+  const [flowNoise, setFlowNoise] = useState(0);
+
   useEffect(() => {
-    setCurrentTime(new Date());
-    const timer = setInterval(() => {
+    const tick = () => {
       setCurrentTime(new Date());
       setTotalPower(Number((342.5 + (Math.random() * 4 - 2)).toFixed(1)));
       setPump1Power(Number((124.0 + (Math.random() * 2 - 1)).toFixed(1)));
       setPump2Power(Number((82.5 + (Math.random() * 1 - 0.5)).toFixed(1)));
       setPump3Power(Number((45.0 + (Math.random() * 0.8 - 0.4)).toFixed(1)));
-      setTotalFlow(prev => {
-        const base = prev > 50 ? 64.2 : 42.8;
-        return Number((base + (Math.random() * 0.8 - 0.4)).toFixed(1));
-      });
-    }, 1000);
-    return () => clearInterval(timer);
+      setFlowNoise(Math.random() * 0.8 - 0.4);
+    };
+    // The first tick waits until the page is interactive, because the server
+    // cannot know the time that the browser will show.
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, []);
 
   const timeString = currentTime 
     ? currentTime.toLocaleTimeString('en-US', { hour12: false, timeZone: 'Asia/Kolkata' }) + ' IST' 
-    : '14:48:22 IST';
+    : '--:--:-- IST';
   
   const dateString = currentTime 
     ? currentTime.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Kolkata' }).toUpperCase()
-    : 'OCT 24, 2024';
+    : ' ';
 
-  const [totalFlow, setTotalFlow] = useState<number>(42.8);
   const [valve07Closed, setValve07Closed] = useState<boolean>(false);
   const [masterShutoff, setMasterShutoff] = useState<boolean>(false);
   const [sectorValves, setSectorValves] = useState<Record<number, boolean>>({
@@ -116,23 +131,21 @@ export default function Dashboard() {
   const [anomalyResolved, setAnomalyResolved] = useState<boolean>(false);
   
   // Feature States
-  const COMPLEXES = [
-    { id: 'east', name: 'East Campus Science' },
-    { id: 'north', name: 'North Sector Plant' },
-    { id: 'downtown', name: 'Downtown Reservoir' }
-  ];
-  
   const [selectedComplex, setSelectedComplex] = useState("east");
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isDevConsoleOpen, setIsDevConsoleOpen] = useState(false);
   const [simulatedPressure, setSimulatedPressure] = useState(65.2);
   
   const [eventLogs, setEventLogs] = useState<EventLog[]>([
-    { id: 1, timeStr: "14:48:02", text: "Heartbeat sync: 24/24 LoRa nodes", type: "OK" },
-    { id: 2, timeStr: "14:47:31", text: "ESP32-Node-07: Flow differential +1.8 L/m", type: "WARN", isError: true },
-    { id: 3, timeStr: "14:45:10", text: "Ultrasonic chirp sweep #449 completed", type: "OK" },
-    { id: 4, timeStr: "14:40:00", text: "AI Model baseline updated with temp 19°C", type: "SYNC" },
+    { id: 4, timeStr: "14:48:02", text: "Heartbeat sync: 24/24 LoRa nodes", type: "OK" },
+    { id: 3, timeStr: "14:47:31", text: "ESP32-Node-07: Flow differential +1.8 L/m", type: "WARN", isError: true },
+    { id: 2, timeStr: "14:45:10", text: "Ultrasonic chirp sweep #449 completed", type: "OK" },
+    { id: 1, timeStr: "14:40:00", text: "AI Model baseline updated with temp 19°C", type: "SYNC" },
   ]);
+
+  const complex = COMPLEXES.find((c) => c.id === selectedComplex) ?? COMPLEXES[0];
+  const leakFlow = anomalyResolved || valve07Closed ? 0 : simulatedPressure > 80 ? SURGE_LEAK_FLOW : LEAK_FLOW;
+  const totalFlow = complex.flow + leakFlow + flowNoise;
 
   const nodes = { ...INITIAL_NODES };
   if (anomalyResolved) {
@@ -142,11 +155,17 @@ export default function Dashboard() {
       statusType: "nominal",
       flow: "0.00 L/min",
     };
+  } else {
+    nodes["ESP32-NODE-07"] = {
+      ...nodes["ESP32-NODE-07"],
+      ...(valve07Closed && { status: "Isolated by Valve #V-07", statusType: "throttled" as const }),
+      flow: `${leakFlow.toFixed(2)} L/min`,
+    };
   }
 
   const pushEventLog = (text: string, type: "WARN" | "SYNC" | "OK" | "INFO" = "INFO", isError: boolean = false) => {
     const timeStr = new Date().toTimeString().split(" ")[0];
-    setEventLogs((prev) => [{ id: Date.now(), timeStr, text, type, isError }, ...prev]);
+    setEventLogs((prev) => [{ id: (prev[0]?.id ?? 0) + 1, timeStr, text, type, isError }, ...prev]);
   };
 
   const selectSensorNode = (nodeId: string) => {
@@ -160,10 +179,8 @@ export default function Dashboard() {
     setSectorValves((prev) => ({ ...prev, 2: !isNowClosed }));
 
     if (isNowClosed) {
-      setTotalFlow((prev) => Number((prev - 1.82).toFixed(1)));
       pushEventLog("[ACTUATOR] Solenoid #V-07 Isolated via Cloud Command");
     } else {
-      setTotalFlow((prev) => Number((prev + 1.82).toFixed(1)));
       pushEventLog("[ACTUATOR] Solenoid #V-07 Restored to Nominal Pass");
     }
   };
@@ -193,16 +210,9 @@ export default function Dashboard() {
     }
   };
 
-  const dispatchPlumbingTicket = () => {
-    pushEventLog("[DISPATCH] Work Order #HD-8842 sent to facilities pager");
-  };
-
   const resolveAnomaly = () => {
     setAnomalyResolved(true);
     pushEventLog("[SYSTEM] Incident #WR-4091 marked as resolved. Pipeline stabilized.", "OK");
-    if (!valve07Closed) {
-      setTotalFlow((prev) => Number((prev - 1.82).toFixed(1)));
-    }
   };
 
   const [aiDiagState, setAiDiagState] = useState<"idle" | "loading" | "done">("idle");
@@ -227,6 +237,27 @@ export default function Dashboard() {
     }, 900);
   };
 
+  const [rebooting, setRebooting] = useState(false);
+  const rebootNodes = () => {
+    setRebooting(true);
+    pushEventLog("[MAINT] Reboot sequence sent to 24 nodes...");
+    setTimeout(() => {
+      setRebooting(false);
+      pushEventLog("[MAINT] 24/24 nodes back online", "OK");
+    }, 2500);
+  };
+
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matches = query
+    ? Object.entries(nodes).filter(([id, node]) => `${id} ${node.title} ${node.meta}`.toLowerCase().includes(query))
+    : [];
+  const openNode = (nodeId: string) => {
+    selectSensorNode(nodeId);
+    setActiveTab("topology");
+    setSearch("");
+  };
+
   const switchTelemetryMode = (mode: "live" | "baseline") => {
     setTelemetryMode(mode);
     if (mode === "live") {
@@ -243,7 +274,7 @@ export default function Dashboard() {
   const selectedNode = nodes[selectedNodeId];
   const valvesOnlineCount = Object.values(sectorValves).filter(v => v).length + 8; // base 8 fixed
   const displayedFlow = masterShutoff ? "0.0" : totalFlow.toFixed(1);
-  const displayedPressure = masterShutoff ? "0.12" : "4.21";
+  const displayedPressure = masterShutoff ? "0.12" : complex.pressure.toFixed(2);
   
   const renderTelemetryContent = () => (
     <div className="flex flex-col gap-space-lg w-full">
@@ -253,7 +284,7 @@ export default function Dashboard() {
           <div className="flex items-center gap-space-sm">
             <span className="font-label-mono-sm text-label-mono-sm uppercase text-primary tracking-widest">HydroPulse Dynamic Water Grid</span>
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-            <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant bg-surface-container-high px-space-xs py-0.5 rounded">CAMPUS-EAST-01</span>
+            <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant bg-surface-container-high px-space-xs py-0.5 rounded">{complex.code}</span>
           </div>
           <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight font-bold">
             Autonomous Leakage Intelligence & Telemetry Hub
@@ -263,7 +294,7 @@ export default function Dashboard() {
           </p>
         </div>
         
-        <div className="flex items-center gap-space-sm shrink-0 z-10">
+        <div className="flex flex-wrap items-center gap-space-sm lg:shrink-0 z-10">
           <div className="flex bg-surface-container-highest/60 p-1 rounded-lg">
             <button 
               className={`px-space-md py-1.5 rounded font-label-mono-sm text-label-mono-sm font-bold shadow-sm transition-all ${telemetryMode === 'live' ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`}
@@ -288,7 +319,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-space-md">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-space-md">
         <div className="bg-surface-container-low/80 backdrop-blur-md p-space-md rounded-xl flex flex-col justify-between shadow-md relative overflow-hidden group hover:bg-surface-container-low transition-all">
           <div className="flex items-center justify-between mb-space-xs">
             <span className="font-label-mono-sm text-label-mono-sm uppercase text-on-surface-variant">Total System Flow</span>
@@ -307,7 +338,7 @@ export default function Dashboard() {
                 <circle cx="100" cy="5" fill="currentColor" r="3"></circle>
               </svg>
             </div>
-            <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant">Base: 41.5 L/m</span>
+            <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant">Base: {complex.flow.toFixed(1)} L/m</span>
           </div>
         </div>
 
@@ -946,8 +977,11 @@ export default function Dashboard() {
       
       <div className="mt-8 bg-surface-container p-6 rounded-xl text-left w-full max-w-md">
         <h3 className="font-label-mono-sm text-label-mono-sm uppercase text-on-surface-variant mb-4">Node Diagnostics</h3>
-        <button className="w-full bg-primary-container text-on-primary-container py-3 rounded-lg font-bold hover:brightness-110 transition-all flex justify-center items-center gap-2">
-          <span className="material-symbols-outlined">restart_alt</span> Run Full Node Reboot Sequence
+        <button
+          onClick={rebootNodes}
+          disabled={rebooting}
+          className="w-full disabled:opacity-60 bg-primary-container text-on-primary-container py-3 rounded-lg font-bold hover:brightness-110 transition-all flex justify-center items-center gap-2">
+          <span className={`material-symbols-outlined ${rebooting ? "animate-spin" : ""}`}>restart_alt</span> {rebooting ? "Rebooting 24 Nodes..." : "Run Full Node Reboot Sequence"}
         </button>
       </div>
     </div>
@@ -1029,7 +1063,7 @@ export default function Dashboard() {
             <h3 className="font-label-mono-md text-label-mono-md text-on-surface mb-2 flex items-center gap-2">
               <span className="material-symbols-outlined text-tertiary">power</span> Total Power Draw
             </h3>
-            <span className="font-headline-lg text-[48px] font-bold text-on-surface">{totalPower} <span className="text-[24px] text-on-surface-variant font-medium">kW/h</span></span>
+            <span className="font-headline-lg text-[48px] font-bold text-on-surface">{totalPower.toFixed(1)} <span className="text-[24px] text-on-surface-variant font-medium">kW</span></span>
           </div>
           <div className="mt-8">
             <div className="flex justify-between text-label-mono-sm text-on-surface-variant mb-2">
@@ -1122,7 +1156,7 @@ export default function Dashboard() {
                 <div className="flex flex-col items-start">
                   <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant uppercase">Selected Complex</span>
                   <span className="font-body-sm text-body-sm text-on-surface font-medium truncate max-w-[130px]">
-                    {COMPLEXES.find(c => c.id === selectedComplex)?.name}
+                    {complex.name}
                   </span>
                 </div>
               </div>
@@ -1152,6 +1186,7 @@ export default function Dashboard() {
               { id: "power", icon: "bolt", label: "Power Grid" },
               { id: "history", icon: "history_toggle_off", label: "History & Audits" },
               { id: "forecast", icon: "online_prediction", label: "AI Forecast" },
+              { id: "settings", icon: "settings", label: "Settings" },
             ].map(tab => (
               <a 
                 key={tab.id}
@@ -1192,46 +1227,73 @@ export default function Dashboard() {
       </aside>
       
       <div className="flex-1 mb-16 md:mb-0 md:ml-72 flex flex-col h-screen overflow-hidden relative">
-        <header className="h-16 shrink-0 bg-surface/80 backdrop-blur-xl z-40 flex items-center justify-between px-space-lg shadow-[0_1px_8px_rgba(0,0,0,0.04)] sticky top-0">
-          <div className="flex items-center gap-space-lg flex-1 max-w-4xl">
-            <div className="flex items-center gap-space-sm mr-4">
+        <header className="h-16 shrink-0 bg-surface/80 backdrop-blur-xl z-40 flex items-center justify-between gap-space-sm px-space-md lg:px-space-lg shadow-[0_1px_8px_rgba(0,0,0,0.04)] sticky top-0">
+          <div className="flex items-center gap-space-md flex-1 min-w-0 max-w-4xl">
+            <div className="flex items-center gap-space-sm shrink-0">
               <div className="w-10 h-10 rounded-[12px] bg-primary flex items-center justify-center shadow-lg shadow-primary/20">
                 <span className="material-symbols-outlined text-on-primary text-[22px]">person</span>
               </div>
-              <div className="hidden lg:flex flex-col">
+              <div className="hidden lg:flex flex-col whitespace-nowrap">
                 <span className="font-body-sm text-body-sm text-on-surface font-medium leading-tight">Shashanka Biswas</span>
                 <span className="font-label-mono-sm text-label-mono-sm text-primary leading-none">Chief Utility Officer</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-space-sm bg-surface-container-high/60 px-space-md py-1.5 rounded-full shrink-0">
+            <div className="hidden md:flex items-center gap-space-sm bg-surface-container-high/60 px-space-md py-1.5 rounded-full shrink-0">
               <span className="relative flex h-2.5 w-2.5">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-tertiary"></span>
               </span>
               <span className="font-label-mono-sm text-label-mono-sm text-on-surface font-semibold">Operational</span>
-              <span className="text-on-surface-variant text-[10px]">•</span>
-              <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant">24 Nodes Online</span>
+              <span className="hidden 2xl:inline text-on-surface-variant text-[10px]">•</span>
+              <span className="hidden 2xl:inline font-label-mono-sm text-label-mono-sm text-on-surface-variant">24 Nodes Online</span>
             </div>
             {anomalyResolved ? (
-              <div className="hidden xl:flex items-center gap-space-xs bg-tertiary-container/20 px-space-md py-1.5 rounded-full shrink-0">
+              <div className="hidden 2xl:flex items-center gap-space-xs bg-tertiary-container/20 px-space-md py-1.5 rounded-full shrink-0">
                 <span className="material-symbols-outlined text-tertiary text-[16px]">verified</span>
                 <span className="font-label-mono-sm text-label-mono-sm text-tertiary font-medium">All Systems Nominal</span>
               </div>
             ) : (
-              <div className="hidden xl:flex items-center gap-space-xs bg-error-container/20 px-space-md py-1.5 rounded-full shrink-0">
+              <div className="hidden 2xl:flex items-center gap-space-xs bg-error-container/20 px-space-md py-1.5 rounded-full shrink-0">
                 <span className="material-symbols-outlined text-error text-[16px]">crisis_alert</span>
                 <span className="font-label-mono-sm text-label-mono-sm text-error font-medium">1 Minor Anomaly Detected</span>
               </div>
             )}
-            <div className="relative flex-1 max-w-sm">
+            <form
+              className="relative flex-1 min-w-0 max-w-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (matches[0]) openNode(matches[0][0]);
+              }}
+            >
               <span className="material-symbols-outlined absolute left-space-sm top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px]">search</span>
-              <input 
-                className="w-full bg-surface-container-high/40 text-on-surface placeholder:text-on-surface-variant font-body-sm text-body-sm pl-9 pr-space-md py-1.5 rounded-lg outline-none focus:ring-1 focus:ring-primary transition-all" 
-                placeholder="Search sensor nodes, valve IDs, pipe zones..." 
-                type="text"
+              <input
+                className="w-full bg-surface-container-high/40 text-on-surface placeholder:text-on-surface-variant font-body-sm text-body-sm pl-9 pr-space-md py-1.5 rounded-lg outline-none focus:ring-1 focus:ring-primary transition-all"
+                placeholder="Search sensor nodes, valve IDs, pipe zones..."
+                aria-label="Search sensor nodes"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
-            </div>
+              {query && (
+                <div className="absolute top-full left-0 right-0 min-w-64 mt-2 bg-surface-container-high rounded-lg shadow-xl z-50 overflow-hidden border border-surface-variant">
+                  {matches.map(([id, node]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => openNode(id)}
+                      className="w-full text-left px-space-md py-2 hover:bg-surface-container-highest transition-colors"
+                    >
+                      <span className="block text-body-sm text-on-surface">{node.title}</span>
+                      <span className="block font-label-mono-sm text-label-mono-sm text-on-surface-variant truncate">{node.meta}</span>
+                    </button>
+                  ))}
+                  {matches.length === 0 && (
+                    <p className="px-space-md py-2 text-body-sm text-on-surface-variant">No matching sensor nodes</p>
+                  )}
+                </div>
+              )}
+            </form>
           </div>
           <div className="flex items-center gap-space-lg shrink-0">
             <div className="hidden md:flex flex-col items-end min-w-[120px]">
@@ -1239,15 +1301,14 @@ export default function Dashboard() {
               <span className="font-label-mono-sm text-label-mono-sm text-on-surface-variant uppercase">{dateString}</span>
             </div>
             <div className="h-6 w-px bg-surface-container-high hidden md:block"></div>
-            <button className="relative p-2 text-on-surface-variant hover:text-on-surface transition-colors">
+            <button
+              aria-label={anomalyResolved ? "Alerts: none" : "Alerts: 1 active"}
+              onClick={() => setActiveTab("alerts")}
+              className="relative p-2 text-on-surface-variant hover:text-on-surface transition-colors"
+            >
               <span className="material-symbols-outlined text-[22px]">notifications</span>
               <span className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${anomalyResolved ? 'bg-surface-container-highest' : 'bg-primary'}`}></span>
             </button>
-            <div className="flex items-center gap-space-sm">
-              <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-                <span className="material-symbols-outlined text-on-primary text-[18px]">person</span>
-              </div>
-            </div>
           </div>
         </header>
 
@@ -1293,10 +1354,8 @@ export default function Dashboard() {
                   setSimulatedPressure(val);
                   if (val > 80 && anomalyResolved) {
                     setAnomalyResolved(false);
-                    setTotalFlow(64.2);
                   } else if (val <= 80 && !anomalyResolved) {
                     setAnomalyResolved(true);
-                    setTotalFlow(42.8);
                   }
                 }}
                 className="w-full accent-primary"
@@ -1314,7 +1373,6 @@ export default function Dashboard() {
               onClick={() => {
                 setSimulatedPressure(65.2);
                 setAnomalyResolved(true);
-                setTotalFlow(42.8);
               }}
               className="text-xs text-on-surface font-medium bg-surface-container hover:bg-surface-container-highest px-3 py-2.5 rounded transition-colors"
             >

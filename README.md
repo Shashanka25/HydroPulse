@@ -1,6 +1,8 @@
 # HydroPulse: Next-Gen IoT Water Intelligence Platform
 
-![HydroPulse Cover](https://via.placeholder.com/1200x400/0b1326/4cd7f6?text=HydroPulse+IoT+Command+Center)
+**[Live demo](https://hydropulse-ten.vercel.app)**
+
+> This is a front-end prototype. The sensor readings, AI results and alerts are simulated in the browser; no hardware or AI model is connected.
 
 ## 🌊 Overview
 
@@ -25,15 +27,15 @@ By empowering facility managers and field engineers to detect anomalies instantl
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ### Prerequisites
-*   Node.js 18.x or later
+*   Node.js 20.9 or later
 *   npm or yarn
 
 ### Installation
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/your-username/hydropulse.git
-cd hydropulse
+git clone https://github.com/Shashanka25/HydroPulse.git
+cd HydroPulse
 ```
 
 2. Install dependencies:
@@ -58,7 +60,7 @@ npm run dev
 ## 👨‍💻 Developer Guide
 
 **Accessing the Dev Console:**
-To simulate IoT sensor failures or leaks locally, click the floating `< / >` (Developer Board) button in the bottom right corner of the dashboard. Use the slider to increase Zone 2 Pressure above 80 PSI to trigger an automatic layout reaction and anomaly alert.
+To simulate IoT sensor failures or leaks locally, click the floating Developer Board button in the bottom right corner of the dashboard. Use the slider to increase Zone 2 Pressure above 80 PSI to trigger an automatic layout reaction and anomaly alert.
 
 ---
 *Built for the future of water conservation.*
